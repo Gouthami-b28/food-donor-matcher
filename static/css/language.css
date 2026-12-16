@@ -1,0 +1,11 @@
+.language-control{display:flex;align-items:center;margin:0;color:var(--muted);font-size:14px}
+.language-select{width:auto;min-width:94px;min-height:33px;padding:0 24px 0 8px;border-color:var(--line);font-size:10px;cursor:pointer}
+html[lang="en"] body{font-family:Inter,"DM Sans",sans-serif}
+html[lang="kn"] body{font-family:"Noto Sans Kannada","DM Sans",sans-serif}
+html[lang="hi"] body{font-family:"Noto Sans Devanagari","DM Sans",sans-serif}
+html[lang="te"] body{font-family:"Noto Sans Telugu","DM Sans",sans-serif}
+html[lang="kn"] h1,html[lang="kn"] h2,html[lang="kn"] h3,
+html[lang="hi"] h1,html[lang="hi"] h2,html[lang="hi"] h3,
+html[lang="te"] h1,html[lang="te"] h2,html[lang="te"] h3{font-family:inherit;letter-spacing:normal}
+@media(max-width:900px){.topbar{padding:0 22px}.top-actions{gap:9px}.live-status{display:none}}
+@media(max-width:640px){.topbar{padding:0 12px}.language-select{min-width:78px;padding-left:5px;font-size:9px}.top-actions{gap:6px}.notification-button{display:none}}

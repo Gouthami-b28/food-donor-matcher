@@ -1,0 +1,36 @@
+.hero-visual{isolation:isolate;border-color:rgba(255,255,255,.14);background:#10253a}
+.hero-visual::before,.hero-visual::after{display:none}
+.hero-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 48%;border-radius:inherit;transition:transform .7s ease}
+.hero-visual:hover .hero-photo{transform:scale(1.035)}
+.hero-photo-overlay{position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(5,16,27,.56),transparent 37%,rgba(5,16,27,.62)),linear-gradient(90deg,rgba(5,16,27,.18),transparent 70%)}
+.visual-caption{z-index:2;color:#fff;text-shadow:0 1px 9px #0008}
+.visual-caption small{color:#bbf7d0}
+.photo-caption{position:absolute;z-index:2;left:23px;bottom:23px;display:flex;flex-direction:column;gap:6px;color:#fff;text-shadow:0 2px 12px #0009}
+.photo-caption strong{font:700 18px Manrope,sans-serif}
+.photo-caption span{font-size:10px;color:#e3edf2}
+.photo-chip{position:absolute;z-index:2;right:17px;bottom:20px;padding:9px 12px;border:1px solid #ffffff50;border-radius:99px;background:#07142683;backdrop-filter:blur(12px);color:#fff;font-size:9px}
+.photo-chip span{color:var(--lime);margin-right:5px}
+.step-photo{width:100%;height:124px;object-fit:cover;object-position:center;border-radius:10px;display:block;box-shadow:0 8px 22px #0002;transition:transform .35s ease,filter .35s ease}
+.step-card:hover .step-photo{transform:scale(1.025);filter:saturate(1.08)}
+.step-visual{overflow:hidden;border-radius:11px}
+.auth-art{overflow:hidden;border-radius:16px;padding:26px 18px}
+.auth-art .auth-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;border-radius:inherit;z-index:0}
+.auth-photo-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,20,38,.9),rgba(7,20,38,.45)),linear-gradient(0deg,rgba(7,20,38,.65),transparent 75%);z-index:0}
+.auth-art>:not(.auth-photo):not(.auth-photo-shade){position:relative;z-index:1}
+.delivery-hero{grid-template-columns:1fr .85fr;align-items:center}
+.delivery-photo{width:100%;height:190px;object-fit:cover;object-position:center 45%;border-radius:13px;border:1px solid var(--line);box-shadow:0 14px 35px #0003}
+.about-hero{grid-template-columns:1.05fr .85fr;align-items:center;gap:24px}
+.about-photo{display:block;width:100%;height:285px;object-fit:cover;object-position:center 38%;border-radius:14px;border:1px solid var(--line);box-shadow:0 16px 38px #0003}
+.photo-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:17px 0}
+.gallery-card{position:relative;min-height:220px;border-radius:13px;overflow:hidden;border:1px solid var(--line);background:var(--surface-2);box-shadow:var(--shadow)}
+.gallery-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .5s ease}
+.gallery-card:hover img{transform:scale(1.045)}
+.gallery-card::after{content:"";position:absolute;inset:28% 0 0;background:linear-gradient(transparent,rgba(4,13,22,.86))}
+.gallery-card>div{position:absolute;z-index:1;left:15px;right:15px;bottom:15px;display:flex;flex-direction:column;gap:6px;color:#fff}
+.gallery-card span{font-size:8px;letter-spacing:1.2px;font-weight:700;color:#c5f49a}
+.gallery-card strong{font:600 13px Manrope,sans-serif;line-height:1.4}
+.gallery-wide{grid-column:span 2;min-height:260px}
+.donation-image{object-fit:cover}
+.featured-photo{display:block;width:100%;height:128px;object-fit:cover;border-radius:9px;margin-bottom:12px}
+@media(max-width:900px){.about-photo{height:240px}.delivery-photo{height:170px}}
+@media(max-width:640px){.hero-photo{object-position:center}.photo-chip{right:12px;bottom:13px;padding:7px 9px;font-size:8px}.photo-caption{left:15px;bottom:17px}.photo-caption strong{font-size:15px}.photo-caption span{font-size:9px}.step-photo{height:102px}.delivery-hero{grid-template-columns:1fr}.delivery-photo{height:180px}.about-hero{grid-template-columns:1fr}.about-photo{height:215px;grid-row:1}.photo-gallery{grid-template-columns:1fr}.gallery-wide{grid-column:auto;min-height:220px}.gallery-card{min-height:205px}}
