@@ -2,17 +2,19 @@
 
 **Share Food. Spread Hope.**
 
-A responsive Flask + SQLite engineering project that connects food donors, NGOs and volunteers. It includes a real role-based donation and delivery workflow, an explainable matching algorithm, database-backed impact reporting, locally stored documentary-style food and community photography, and food-safety guidance.
+A responsive Flask + MongoDB Atlas application that connects food donors, NGOs and volunteers. It includes a role-based donation and delivery workflow, an explainable matching algorithm, database-backed impact reporting, locally stored documentary-style food and community photography, and food-safety guidance. The existing SQLite database is preserved as an untouched legacy data file.
 
 ## What works
 
 - Donor, NGO and volunteer registration with role-specific fields and Werkzeug password hashing. Login redirects by the database-stored role; each dashboard, navigation menu and dashboard route is restricted to that role.
 - Donors can publish, review and cancel available food donations. Optional photos are limited to PNG/JPG/JPEG/WEBP and 5 MB.
 - NGOs can post dated food needs; donors can browse open requests and prefill a donation from a request.
-- New donations are scored against registered NGO records and the recommendations are saved to SQLite.
+- New donations are scored against registered NGO records and the recommendations are saved to MongoDB Atlas.
 - NGOs can review score explanations and accept or decline their own recommendations.
 - Accepted donations create volunteer tasks. Volunteers can claim one task and progress it through pickup, delivered and completed.
 - Participants can follow a donation timeline; analytics and charts read live database aggregates.
+- The NGO network map shows available food, donors and NGOs with shared coordinates; nearby search uses MongoDB geospatial queries.
+- Administrators review recent accounts, donations and feedback from a protected dashboard. Public registration cannot create administrator accounts.
 - Contact/feedback submission and general food-category safety guidance are available.
 - Dashboards refresh their database status every 15 seconds while the page is visible.
 - Photo cards use local JPEG assets, descriptive alt text, lazy loading and local fallbacks. Photography is illustrative stock imagery, not documentation of this project’s actual operations.
@@ -36,7 +38,8 @@ Recommendations are sorted by score and then distance. Missing coordinates recei
 - Windows 10/11
 - Python 3.10+ recommended
 - VS Code with the Python extension
-- Internet access for browser fonts, Leaflet/OpenStreetMap map tiles and Chart.js (Flask, database and photo assets are local)
+- A MongoDB Atlas cluster and a database user with permission to create collections and indexes
+- Internet access for Atlas, browser fonts, Leaflet/OpenStreetMap map tiles and Chart.js
 
 ## Run in VS Code with Windows PowerShell
 
@@ -47,11 +50,24 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python -m flask --app app init-db
 python -m flask --app app run --debug
 ```
 
-Open <http://127.0.0.1:5000>. The SQLite database is created automatically at `database\food_donor_matcher.sqlite3`; `init-db` is safe to run again.
+Configure the root `.env` file with your Atlas URI and a strong Flask secret before starting:
+
+```dotenv
+MONGODB_URI=mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority
+MONGODB_DB_NAME=food_donor_matcher
+SECRET_KEY=<long-random-secret>
+```
+
+Replace the placeholders with values from your own Atlas project. Do not commit `.env` or paste its contents into source code. Add your development IP address to the Atlas network access list and grant the database user read/write access. `MONGODB_DB_NAME` is optional; the default is `food_donor_matcher`.
+
+Open <http://127.0.0.1:5000>. The first application connection creates validated collections and indexes in Atlas; `init-db` can be run again safely. If Atlas is unavailable, the application reports a service error rather than writing to SQLite.
+
+The original `database\food_donor_matcher.sqlite3` and its records are not deleted, changed, read, or migrated by this implementation. New app activity uses MongoDB Atlas. Existing SQLite records will not appear in the app unless you explicitly approve a separate migration.
 
 If PowerShell blocks activation, allow it for the current terminal only:
 
@@ -62,7 +78,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ### Optional demo data
 
-Seed one donor, one NGO, one volunteer and a sample donation. This command does not overwrite a database that already contains users.
+Seed one donor, one NGO, one volunteer and a sample donation in MongoDB Atlas. This command does not overwrite a database that already contains users.
 
 ```powershell
 python -m flask --app app seed-demo
@@ -83,7 +99,7 @@ Run the focused integration tests from the activated virtual environment:
 python -m unittest discover -s tests -v
 ```
 
-The tests cover demo login, match visibility, NGO acceptance, volunteer claiming, delivery status transitions, tracking and analytics, plus donor registration and database-backed donation creation.
+The tests use an isolated in-memory MongoDB-compatible database and cover demo login, matching, NGO acceptance, volunteer claiming, delivery status transitions, tracking, analytics, finite quantity validation, admin access and database-unavailable responses.
 
 For a manual lecturer demo:
 
@@ -92,7 +108,13 @@ For a manual lecturer demo:
 3. Sign out, sign in as the volunteer, accept the task and advance it through **Picked up → Delivered → Completed**.
 4. Open **Track donation** using the donation ID, then **Impact analytics** to see database values update.
 
-For a clean database, stop Flask and remove only `database\food_donor_matcher.sqlite3`, then run `init-db` and optionally `seed-demo` again.
+Create the first administrator interactively; the password prompt is hidden and the public registration endpoint cannot create admin accounts:
+
+```powershell
+python -m flask --app app create-admin
+```
+
+Use a separate Atlas database for disposable demonstrations or tests. No command in this project automatically deletes data or migrates SQLite records.
 
 ## Project layout
 
@@ -100,6 +122,7 @@ For a clean database, stop Flask and remove only `database\food_donor_matcher.sq
 app.py                    Flask app factory, page routes and JSON API
 config.py                 Application and session configuration
 database\db.py            SQLite schema and connection helpers
+database\mongo.py         Atlas connection, validators, indexes and ID sequences
 ai\matching_engine.py     Transparent matching score and distance logic
 routes\auth.py            Registration, login and logout
 seed.py                   Optional demonstration records
@@ -107,16 +130,17 @@ templates\index.html      Responsive page views
 static\css\app.css        Shared visual system and responsive layout
 static\js\app.js          API-connected interactions and charts
 static\images\            Locally stored licensed photography
-tests\test_workflow.py    Focused end-to-end Flask tests
+tests\test_workflow.py    Focused MongoDB-backed Flask workflow tests
 ```
 
 ## Security and project limitations
 
-- Set a strong `SECRET_KEY` environment variable before deployment. The default is for local development only.
+- Set a strong, persistent `SECRET_KEY` in `.env` before deployment. If unset, the app generates an ephemeral random development key and sessions will expire when the process restarts.
 - Passwords are stored as salted Werkzeug hashes, never as plaintext.
-- SQLite is suitable for a local/student demo; use a production database, HTTPS, CSRF protection, rate limiting, email verification and managed secrets before public deployment.
+- Keep Atlas credentials in `.env`, restrict the Atlas network access list, and use HTTPS, CSRF protection, rate limiting, email verification and managed secrets before public deployment.
+- Admin accounts are created through the interactive `create-admin` CLI command; never add public admin registration.
 - Food safety output is general educational guidance, not inspection, certification or a guarantee. Donors and receiving organizations must comply with local requirements.
-- The NGO dashboard uses Leaflet/OpenStreetMap for an interactive map of shared pickup pins; it is not a turn-by-turn routing service.
+- The NGO dashboard uses Leaflet/OpenStreetMap for an interactive map of shared pickup pins; Google Maps is not configured and no Google API key is required.
 
 ## Photography sources
 

@@ -8,7 +8,7 @@
   const page = document.body.dataset.page || "home";
   const t = (key, values) => window.t ? window.t(key, values) : key;
   const translateText = value => window.translateFoodbridgeText ? window.translateFoodbridgeText(value) : String(value);
-  const pageLabels = { home: "nav.overview", donor: "nav.donor_dashboard", ngo: "nav.ngo_dashboard", volunteer: "nav.volunteer_dashboard",
+  const pageLabels = { home: "nav.overview", donor: "nav.donor_dashboard", ngo: "nav.ngo_dashboard", volunteer: "nav.volunteer_dashboard", admin: "nav.admin_dashboard",
     matching: "matching.engine", tracking: "nav.track_donation", analytics: "analytics.impact_visible", safety: "nav.food_safety",
     about: "nav.about", contact: "nav.contact", login: "auth.sign_in", signup: "auth.create_account", profile: "nav.profile" };
 
@@ -143,7 +143,8 @@
         element.textContent = number.toLocaleString();
       });
       $("#mini-meals").textContent = t("stats.meals_estimated_value", { count: Number(data.stats.meals_estimate).toLocaleString() });
-      $("#hero-impact").textContent = t("stats.partner_org_value", { count: Number(data.stats.ngos).toLocaleString() });
+      const heroImpact = $("#hero-impact");
+      if (heroImpact) heroImpact.textContent = t("stats.partner_org_value", { count: Number(data.stats.ngos).toLocaleString() });
       if (typeof Chart === "undefined" || page !== "analytics") return;
       const palette = ["#a3e635", "#22c55e", "#2dd4bf", "#38bdf8", "#a78bfa", "#fb923c"];
       const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: "#9bb0c2", boxWidth: 9, font: { size: 9 } } } } };
@@ -167,6 +168,31 @@
         chartInstances.forEach(chart => chart.update());
       }
     } catch (error) { toast(error.message, true); }
+  }
+
+  async function loadAdminDashboard() {
+    const users = $("#admin-users");
+    if (!users) return;
+    try {
+      const data = await api("/api/admin/dashboard");
+      $$("[data-admin-stat]").forEach(element => {
+        element.textContent = Number(data.stats[element.dataset.adminStat] || 0).toLocaleString();
+      });
+      users.innerHTML = data.users.length ? data.users.map(item =>
+        `<article class="record-item"><div class="record-top"><div class="admin-item-copy"><strong data-no-translate>${esc(item.name)}</strong><small data-no-translate>${esc(item.email)} · ${dateText(item.created_at)}</small></div><span class="status-pill">${esc(titleCase(item.role))}</span></div></article>`
+      ).join("") : `<div class="empty-state">No accounts have been registered yet.</div>`;
+      $("#admin-donations").innerHTML = data.donations.length ? data.donations.map(item =>
+        `<article class="record-item"><div class="record-top"><div class="admin-item-copy"><strong data-no-translate>${esc(item.food_name)}</strong><small>${esc(item.quantity)} ${esc(item.unit)} · <span data-no-translate>${esc(item.pickup_address)}</span></small></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div></article>`
+      ).join("") : `<div class="empty-state">No donations have been posted yet.</div>`;
+      $("#admin-feedback").innerHTML = data.feedback.length ? data.feedback.map(item =>
+        `<article class="record-item"><div class="admin-item-copy"><strong data-no-translate>${esc(item.name)} · ${esc(item.email)}</strong><small>${dateText(item.created_at)}</small><p data-no-translate>${esc(item.message)}</p></div></article>`
+      ).join("") : `<div class="empty-state">No messages have been received yet.</div>`;
+    } catch (error) {
+      const message = `<div class="empty-state">${esc(translateText(error.message))}</div>`;
+      users.innerHTML = message;
+      $("#admin-donations").innerHTML = message;
+      $("#admin-feedback").innerHTML = message;
+    }
   }
 
   async function loadFeatured() {
@@ -201,7 +227,9 @@
     const target = $("#ngo-list");
     if (!target) return;
     try {
-      const result = await api("/api/donations");
+      const radius = $("#nearby-radius")?.value;
+      const endpoint = radius ? `/api/donations/nearby?radius_km=${encodeURIComponent(radius)}` : "/api/donations";
+      const result = await api(endpoint);
       cachedDonations = result.donations;
       renderNgoList();
       await loadNetworkMap();
@@ -225,11 +253,17 @@
         maxZoom: 18,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
       }).addTo(leafletMap);
-      const points = locations.map(item => [Number(item.latitude), Number(item.longitude)]);
-      locations.forEach(item => {
+      const points = locations
+        .map(item => [Number(item.latitude), Number(item.longitude)])
+        .filter(point => point.every(Number.isFinite));
+      locations.filter(item =>
+        Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))
+      ).forEach(item => {
+        const color = item.type === "ngo" ? "#38bdf8" : item.type === "donor" ? "#a78bfa" : "#a3e635";
+        const title = item.type === "donation" ? item.name : `${titleCase(item.type)} · ${item.name}`;
         window.L.circleMarker([Number(item.latitude), Number(item.longitude)], {
-          radius: 7, color: "#a3e635", fillColor: "#22c55e", fillOpacity: .88, weight: 2
-        }).addTo(leafletMap).bindPopup(`<strong data-no-translate>${esc(item.food_name)}</strong><br>${esc(titleCase(item.category))}<br><span data-no-translate>${esc(item.pickup_address)}</span>`);
+          radius: 7, color, fillColor: color, fillOpacity: .88, weight: 2
+        }).addTo(leafletMap).bindPopup(`<strong data-no-translate>${esc(title)}</strong>${item.category ? `<br>${esc(titleCase(item.category))}` : ""}<br><span data-no-translate>${esc(item.pickup_address)}</span>`);
       });
       if (!previousCenter && points.length === 1) leafletMap.setView(points[0], 12);
       else if (!previousCenter && points.length > 1) leafletMap.fitBounds(points, { padding: [20, 20], maxZoom: 12 });
@@ -460,6 +494,7 @@
     });
     $("#donor-status-filter")?.addEventListener("change", loadDonorList);
     ["donation-search", "category-filter", "sort-filter"].forEach(id => $(`#${id}`)?.addEventListener("input", renderNgoList));
+    $("#nearby-radius")?.addEventListener("change", loadDonations);
     $("#refresh-donations")?.addEventListener("click", loadDonations);
     $("#refresh-matches")?.addEventListener("click", loadMatches);
     $("#refresh-deliveries")?.addEventListener("click", loadVolunteerTasks);
@@ -502,6 +537,7 @@
     }
     if (page === "matching") loadMatches();
     if (page === "volunteer") loadVolunteerTasks();
+    if (page === "admin") loadAdminDashboard();
     const requestedId = new URLSearchParams(location.search).get("id");
     if (page === "tracking" && requestedId) {
       $("#tracking-form [name='donation_id']").value = requestedId;
@@ -510,6 +546,7 @@
     setInterval(() => {
       if (document.hidden) return;
       if (page === "home" || page === "analytics") loadAnalytics();
+      if (page === "admin") loadAdminDashboard();
       if (page === "donor") { loadDonorList(); loadFoodRequests(); }
       if (page === "ngo") { loadDonations(); loadFoodRequests(); loadNgoDeliveries(); }
       if (page === "volunteer") loadVolunteerTasks();
@@ -524,6 +561,7 @@
     if (page === "donor") { loadDonorList(); loadFoodRequests(); }
     if (page === "matching") loadMatches();
     if (page === "volunteer") loadVolunteerTasks();
+    if (page === "admin") loadAdminDashboard();
     if (page === "tracking") {
       const requestedId = new URLSearchParams(location.search).get("id");
       if (requestedId) loadTracking(requestedId);

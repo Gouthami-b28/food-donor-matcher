@@ -30,7 +30,10 @@ def score_match(donation, ngo, now=None):
     distance_score = 0.5 if distance is None else max(0.0, 1 - distance / 100)
 
     try:
-        expiry = datetime.fromisoformat(donation["expires_at"].replace("Z", "+00:00"))
+        raw_expiry = donation["expires_at"]
+        expiry = raw_expiry if isinstance(raw_expiry, datetime) else datetime.fromisoformat(
+            str(raw_expiry).replace("Z", "+00:00")
+        )
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)
         hours_left = (expiry - now).total_seconds() / 3600
@@ -69,4 +72,10 @@ def rank_ngos(donation, ngos):
     for ngo in ngos:
         score, distance, reasons = score_match(donation, ngo)
         ranked.append({**dict(ngo), "score": score, "distance_km": distance, "reasons": reasons})
-    return sorted(ranked, key=lambda item: (-item["score"], item["distance_km"] or float("inf")))
+    return sorted(
+        ranked,
+        key=lambda item: (
+            -item["score"],
+            item["distance_km"] if item["distance_km"] is not None else float("inf"),
+        ),
+    )
