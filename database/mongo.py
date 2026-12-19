@@ -19,7 +19,7 @@ COLLECTION_VALIDATORS = {
             "name": {"bsonType": "string", "minLength": 1},
             "email": {"bsonType": "string", "minLength": 3},
             "password_hash": {"bsonType": "string", "minLength": 1},
-            "role": {"enum": ["donor", "ngo", "volunteer", "admin"]},
+            "role": {"enum": ["donor", "ngo", "admin"]},
             "phone": {"bsonType": "string"},
             "created_at": {"bsonType": "date"},
         },
@@ -45,17 +45,10 @@ COLLECTION_VALIDATORS = {
             "required_quantity": {"bsonType": ["double", "int"]},
             "capacity": {"bsonType": ["double", "int"]},
             "address": {"bsonType": "string"},
+            "description": {"bsonType": "string"},
             "latitude": {"bsonType": ["double", "int", "null"]},
             "longitude": {"bsonType": ["double", "int", "null"]},
             "location": {"bsonType": "object"},
-        },
-    },
-    "volunteers": {
-        "bsonType": "object",
-        "required": ["user_id", "available"],
-        "properties": {
-            "user_id": {"bsonType": "int"},
-            "available": {"bsonType": "bool"},
         },
     },
     "donations": {
@@ -72,15 +65,22 @@ COLLECTION_VALIDATORS = {
             "quantity": {"bsonType": ["double", "int"]},
             "unit": {"bsonType": "string", "minLength": 1},
             "prepared_at": {"bsonType": "date"},
+            "pickup_at": {"bsonType": ["date", "null"]},
             "expires_at": {"bsonType": "date"},
+            "description": {"bsonType": "string"},
             "pickup_address": {"bsonType": "string", "minLength": 1},
             "latitude": {"bsonType": ["double", "int", "null"]},
             "longitude": {"bsonType": ["double", "int", "null"]},
             "location": {"bsonType": "object"},
             "image_name": {"bsonType": "string"},
             "notes": {"bsonType": "string"},
-            "status": {"enum": ["available", "accepted", "in_transit", "completed", "cancelled"]},
+            "status": {"enum": ["pending", "available", "accepted", "connected", "reserved", "in_transit", "completed", "collected", "cancelled"]},
             "created_at": {"bsonType": "date"},
+            "accepted_by": {"bsonType": ["int", "null"]},
+            "accepted_at": {"bsonType": ["date", "null"]},
+            "pickup_duration_minutes": {"bsonType": ["int", "null"]},
+            "pickup_deadline": {"bsonType": ["date", "null"]},
+            "collected_at": {"bsonType": ["date", "null"]},
         },
     },
     "requests": {
@@ -113,16 +113,53 @@ COLLECTION_VALIDATORS = {
     },
     "deliveries": {
         "bsonType": "object",
-        "required": ["donation_id", "ngo_id", "volunteer_id", "status", "pickup_at", "delivered_at", "updated_at"],
+        "required": ["donation_id", "ngo_id", "status", "pickup_at", "delivered_at", "updated_at"],
         "properties": {
             "_id": {"bsonType": "int"},
             "donation_id": {"bsonType": "int"},
+            "donor_id": {"bsonType": "int"},
             "ngo_id": {"bsonType": "int"},
-            "volunteer_id": {"bsonType": ["int", "null"]},
-            "status": {"enum": ["awaiting_volunteer", "assigned", "picked_up", "delivered", "completed"]},
+            "status": {"bsonType": "string"},
             "pickup_at": {"bsonType": ["date", "null"]},
             "delivered_at": {"bsonType": ["date", "null"]},
+            "accepted_at": {"bsonType": "date"},
+            "completed_at": {"bsonType": ["date", "null"]},
+            "collected_at": {"bsonType": ["date", "null"]},
+            "reserved_at": {"bsonType": ["date", "null"]},
+            "expired_at": {"bsonType": ["date", "null"]},
+            "pickup_duration_minutes": {"bsonType": ["int", "null"]},
+            "pickup_deadline": {"bsonType": ["date", "null"]},
+            "ngo_name": {"bsonType": "string"},
+            "reservation_history": {
+                "bsonType": "array",
+                "items": {
+                    "bsonType": "object",
+                    "required": ["ngo_id", "ngo_name", "accepted_at", "pickup_duration_minutes", "pickup_deadline", "status", "changed_at"],
+                    "properties": {
+                        "ngo_id": {"bsonType": "int"},
+                        "ngo_name": {"bsonType": "string"},
+                        "accepted_at": {"bsonType": "date"},
+                        "pickup_duration_minutes": {"bsonType": "int"},
+                        "pickup_deadline": {"bsonType": "date"},
+                        "status": {"enum": ["expired", "collected"]},
+                        "changed_at": {"bsonType": "date"},
+                    },
+                },
+            },
             "updated_at": {"bsonType": "date"},
+        },
+    },
+    "notifications": {
+        "bsonType": "object",
+        "required": ["user_id", "message", "notification_type", "is_read", "created_at"],
+        "properties": {
+            "_id": {"bsonType": "int"},
+            "user_id": {"bsonType": "int"},
+            "message": {"bsonType": "string", "minLength": 1},
+            "notification_type": {"bsonType": "string", "minLength": 1},
+            "related_donation_id": {"bsonType": ["int", "null"]},
+            "is_read": {"bsonType": "bool"},
+            "created_at": {"bsonType": "date"},
         },
     },
     "feedback": {
@@ -151,6 +188,13 @@ def initialize_database(database, apply_validators=True):
         if name not in existing:
             options = {"validator": {"$jsonSchema": schema}} if apply_validators else {}
             database.create_collection(name, **options)
+        elif apply_validators and name in {"users", "donations", "deliveries"}:
+            database.command(
+                "collMod",
+                name,
+                validator={"$jsonSchema": schema},
+                validationLevel="moderate",
+            )
 
     database.users.create_index([("email", ASCENDING)], unique=True, name="users_email_unique")
     database.users.create_index([("role", ASCENDING), ("created_at", DESCENDING)], name="users_role_created")
@@ -158,8 +202,6 @@ def initialize_database(database, apply_validators=True):
     database.donors.create_index([("location", GEOSPHERE)], name="donors_location_2dsphere")
     database.ngos.create_index([("user_id", ASCENDING)], unique=True, name="ngos_user_unique")
     database.ngos.create_index([("location", GEOSPHERE)], name="ngos_location_2dsphere")
-    database.volunteers.create_index([("user_id", ASCENDING)], unique=True, name="volunteers_user_unique")
-    database.volunteers.create_index([("available", ASCENDING)], name="volunteers_available")
     database.donations.create_index([("donor_id", ASCENDING), ("created_at", DESCENDING)], name="donations_donor_created")
     database.donations.create_index([("status", ASCENDING), ("expires_at", ASCENDING)], name="donations_status_expiry")
     database.donations.create_index([("category", ASCENDING), ("status", ASCENDING)], name="donations_category_status")
@@ -170,7 +212,9 @@ def initialize_database(database, apply_validators=True):
     database.matches.create_index([("ngo_id", ASCENDING), ("status", ASCENDING), ("score", DESCENDING)], name="matches_ngo_score")
     database.deliveries.create_index([("donation_id", ASCENDING)], unique=True, name="deliveries_donation_unique")
     database.deliveries.create_index([("ngo_id", ASCENDING), ("updated_at", DESCENDING)], name="deliveries_ngo_updated")
-    database.deliveries.create_index([("volunteer_id", ASCENDING), ("status", ASCENDING)], name="deliveries_volunteer_status")
+    database.deliveries.create_index([("donor_id", ASCENDING), ("updated_at", DESCENDING)], name="deliveries_donor_updated")
+    database.deliveries.create_index([("status", ASCENDING), ("pickup_deadline", ASCENDING)], name="deliveries_reservation_deadline")
+    database.notifications.create_index([("user_id", ASCENDING), ("is_read", ASCENDING), ("created_at", DESCENDING)], name="notifications_user_unread_created")
     database.feedback.create_index([("created_at", DESCENDING)], name="feedback_created")
 
 
@@ -225,9 +269,13 @@ def initialize_app_database(app, force=False):
     except (PyMongoError, ValueError, TypeError) as error:
         if client is not None:
             client.close()
+        details = getattr(error, "details", None)
+        code_name = details.get("codeName") if isinstance(details, dict) else None
         app.logger.error(
-            "MongoDB startup failed (%s). Verify MONGODB_URI, Atlas network access, and database-user permissions.",
+            "MongoDB startup failed: error_type=%s code=%s code_name=%s. Verify connectivity, free disk space, and database permissions.",
             type(error).__name__,
+            getattr(error, "code", None),
+            code_name or "unknown",
         )
         app.extensions["mongo_database"] = None
         app.extensions["mongo_client"] = None

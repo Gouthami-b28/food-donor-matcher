@@ -9,7 +9,7 @@ from ai.matching_engine import rank_ngos
 from database.mongo import get_database, next_id, transaction
 
 auth = Blueprint("auth", __name__, url_prefix="/api/auth")
-ROLES = {"donor", "ngo", "volunteer"}
+ROLES = {"donor", "ngo"}
 CATEGORIES = {"all", "produce", "dairy", "prepared", "bakery", "canned", "grains"}
 
 
@@ -24,12 +24,19 @@ def register():
         return jsonify(error="Provide a name, valid email, role, and password (at least 8 characters)."), 400
 
     organization_name = str(data.get("organization_name", "")).strip()
+    organization_description = str(data.get("description", "")).strip()
+    phone = str(data.get("phone", "")).strip()
+    address = str(data.get("address", "")).strip()
+    if len(phone) < 7 or len(phone) > 32 or sum(character.isdigit() for character in phone) < 7:
+        return jsonify(error="Enter a valid contact phone number."), 400
     food_categories = str(data.get("food_categories", "all")).strip().lower()
     required_quantity = 1.0
     capacity = 100.0
     if role == "ngo":
-        if not organization_name:
-            return jsonify(error="Enter your organization name."), 400
+        if not organization_name or not address or not organization_description:
+            return jsonify(error="Enter your organization name, address, and description."), 400
+        if len(organization_description) > 2000:
+            return jsonify(error="Organization description must be 2000 characters or fewer."), 400
         if food_categories not in CATEGORIES:
             return jsonify(error="Choose a supported food category."), 400
         try:
@@ -56,10 +63,9 @@ def register():
         "email": email,
         "password_hash": generate_password_hash(password),
         "role": role,
-        "phone": str(data.get("phone", "")).strip(),
+        "phone": phone,
         "created_at": now,
     }
-    address = str(data.get("address", "")).strip()
 
     try:
         with transaction(database) as mongo_session:
@@ -75,6 +81,7 @@ def register():
                 profile = {
                     "user_id": user_id,
                     "organization_name": organization_name,
+                    "description": organization_description,
                     "food_categories": food_categories,
                     "required_quantity": required_quantity,
                     "capacity": capacity,
@@ -85,18 +92,9 @@ def register():
                 if location:
                     profile["location"] = location
                 database.ngos.insert_one(profile, session=mongo_session)
-                ngo = {
-                    **profile,
-                    "user_id": user_id,
-                    "name": name,
-                    "email": email,
-                    "phone": user["phone"],
-                    "delivery_available": database.volunteers.count_documents(
-                        {"available": True}, session=mongo_session
-                    ) > 0,
-                }
+                ngo = {**profile, "user_id": user_id, "name": name}
                 donations = database.donations.find(
-                    {"status": "available", "expires_at": {"$gt": now}},
+                    {"status": {"$in": ["pending", "available"]}, "expires_at": {"$gt": now}},
                     session=mongo_session,
                 )
                 for donation in donations:
@@ -113,11 +111,6 @@ def register():
                         },
                         session=mongo_session,
                     )
-            else:
-                database.volunteers.insert_one(
-                    {"user_id": user_id, "available": True},
-                    session=mongo_session,
-                )
     except DuplicateKeyError:
         return jsonify(error="An account with this email already exists."), 409
 
@@ -132,7 +125,8 @@ def login():
     email = str(data.get("email", "")).strip().lower()
     password = str(data.get("password", ""))
     user = get_database().users.find_one({"email": email})
-    if not user or not check_password_hash(user["password_hash"], password):
+    if (not user or user.get("role") not in {"donor", "ngo", "admin"}
+            or not check_password_hash(user["password_hash"], password)):
         return jsonify(error="Email or password is incorrect."), 401
     user_session.clear()
     user_session["user_id"] = user["_id"]

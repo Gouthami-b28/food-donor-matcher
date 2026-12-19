@@ -5,10 +5,11 @@
   let chartInstances = [];
   let leafletMap = null;
   let cachedDonations = [];
+  let lastExpiredReservationRefresh = 0;
   const page = document.body.dataset.page || "home";
   const t = (key, values) => window.t ? window.t(key, values) : key;
   const translateText = value => window.translateFoodbridgeText ? window.translateFoodbridgeText(value) : String(value);
-  const pageLabels = { home: "nav.overview", donor: "nav.donor_dashboard", ngo: "nav.ngo_dashboard", volunteer: "nav.volunteer_dashboard", admin: "nav.admin_dashboard",
+  const pageLabels = { home: "nav.overview", donor: "nav.donor_dashboard", ngo: "nav.ngo_dashboard", admin: "nav.admin_dashboard",
     matching: "matching.engine", tracking: "nav.track_donation", analytics: "analytics.impact_visible", safety: "nav.food_safety",
     about: "nav.about", contact: "nav.contact", login: "auth.sign_in", signup: "auth.create_account", profile: "nav.profile" };
 
@@ -112,6 +113,7 @@
       $("#auth-quick").setAttribute("aria-label", t("message.sign_out"));
       $("#top-auth").textContent = t("common.logout");
     }
+    await refreshNotificationBadge();
   }
 
   async function signOut() {
@@ -121,17 +123,54 @@
     } catch (error) { toast(error.message, true); }
   }
 
-  function showNotifications() {
+  async function refreshNotificationBadge() {
+    const badge = $("#notification-count");
+    if (!badge) return;
+    if (!signedInUser || !["donor", "ngo"].includes(signedInUser.role)) {
+      badge.hidden = true;
+      return;
+    }
+    try {
+      const { unread_count: unreadCount } = await api("/api/notifications");
+      badge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+      badge.hidden = unreadCount === 0;
+      $("#notification-button").setAttribute(
+        "aria-label",
+        unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"
+      );
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }
+
+  async function showNotifications() {
     const existing = $(".notification-panel");
     if (existing) { existing.remove(); return; }
     const panel = document.createElement("div");
     panel.className = "notification-panel";
-    const accountMessage = signedInUser
-      ? `${t("notifications.you_signed_in")} ${titleCase(signedInUser.role)}.`
-      : t("notifications.sign_in_updates");
-    panel.innerHTML = `<b>${t("notifications.title")}</b><p>${accountMessage}</p><p>${t("notifications.delivery_visible")}</p><button class="button button-outline button-small" onclick="location.href='/tracking'">${t("notifications.open_tracking")}</button>`;
     document.body.append(panel);
-    setTimeout(() => panel.remove(), 7000);
+    if (!signedInUser || !["donor", "ngo"].includes(signedInUser.role)) {
+      panel.innerHTML = `<b>${t("notifications.title")}</b><p>${t("notifications.sign_in_updates")}</p><a class="button button-outline button-small" href="/login">${t("message.sign_in")}</a>`;
+      return;
+    }
+    try {
+      const { notifications, unread_count: unreadCount } = await api("/api/notifications");
+      panel.innerHTML = `<div class="notification-heading"><b>${t("notifications.title")}</b><span>${unreadCount}</span></div>${notifications.length
+        ? notifications.map(item => `<article class="notification-item${item.is_read ? "" : " unread"}"><p>${esc(item.message)}</p><small>${dateText(item.created_at)}</small>${item.is_read ? "" : `<button class="button button-outline button-small" data-notification-read="${item.id}">Mark read</button>`}</article>`).join("")
+        : `<p>${t("notifications.empty")}</p>`}`;
+      $$("[data-notification-read]", panel).forEach(button => button.addEventListener("click", async () => {
+        try {
+          await api(`/api/notifications/${button.dataset.notificationRead}/read`, { method: "POST" });
+          panel.remove();
+          await refreshNotificationBadge();
+          await showNotifications();
+        } catch (error) { toast(error.message, true); }
+      }));
+      await refreshNotificationBadge();
+    } catch (error) {
+      panel.innerHTML = `<b>${t("notifications.title")}</b><p>${esc(translateText(error.message))}</p>`;
+      toast(error.message, true);
+    }
   }
 
   async function loadAnalytics() {
@@ -168,6 +207,18 @@
         chartInstances.forEach(chart => chart.update());
       }
     } catch (error) { toast(error.message, true); }
+  }
+
+  async function loadDashboardStats() {
+    if (!signedInUser || !["donor", "ngo"].includes(signedInUser.role)) return;
+    try {
+      const { stats } = await api("/api/dashboard/stats");
+      $$("[data-dashboard-stat]").forEach(element => {
+        element.textContent = Number(stats[element.dataset.dashboardStat] || 0).toLocaleString();
+      });
+    } catch (error) {
+      toast(error.message, true);
+    }
   }
 
   async function loadAdminDashboard() {
@@ -216,11 +267,12 @@
     const expires = new Date(donation.expires_at);
     const expiryLabel = Number.isNaN(expires.getTime()) ? esc(donation.expires_at) : dateText(donation.expires_at);
     const scoreHtml = score === undefined ? "" : `<div class="score-badge">${Math.round(score)}<small>%</small></div>`;
-    return `<article class="donation-card" data-category="${esc(donation.category)}" data-food="${esc(`${donation.food_name} ${donation.donor_name || ""} ${donation.pickup_address}`.toLowerCase())}" data-expiry="${Number.isNaN(expires.getTime()) ? 0 : expires.getTime()}" data-quantity="${Number(donation.quantity)}">
+    return `<article class="donation-card" data-category="${esc(donation.category)}" data-food="${esc(`${donation.food_name} ${donation.donor_name || ""} ${donation.pickup_address} ${donation.description || ""}`.toLowerCase())}" data-expiry="${Number.isNaN(expires.getTime()) ? 0 : expires.getTime()}" data-quantity="${Number(donation.quantity)}">
       <div class="donation-top"><div><div class="food-category">${esc(titleCase(donation.category))}</div><h3 data-no-translate>${esc(donation.food_name)}</h3><p><span data-no-translate>${esc(donation.donor_name || t("dynamic.donor_name"))}</span> · <span data-no-translate>${esc(donation.pickup_address)}</span></p></div>${scoreHtml}</div>
       ${donation.image_name ? `<img class="donation-image" src="/static/uploads/${encodeURIComponent(donation.image_name)}" alt="Donation: ${esc(donation.food_name)}" loading="lazy" data-fallback="/static/images/prepared-meals.jpg">` : ""}
-      <div class="donation-meta"><span>◫ ${esc(donation.quantity)} ${esc(donation.unit)}</span><span>◷ ${t("dynamic.best_before")} ${expiryLabel}</span><span>♧ ${esc(titleCase(donation.status))}</span></div>
-      <div class="donation-actions"><button class="button button-outline button-small" data-track="${donation.id}">${t("dynamic.track")}</button>${signedInUser?.role === "ngo" ? `<a class="button button-primary button-small" href="/matching">${t("dynamic.review_recommendations")} ↗</a>` : ""}</div></article>`;
+      <p class="donation-description">${esc(donation.description || donation.notes || "")}</p>
+      <div class="donation-meta"><span>◫ ${esc(donation.quantity)} ${esc(donation.unit)}</span><span>◷ ${t("dynamic.best_before")} ${expiryLabel}</span><span>♧ ${esc(titleCase(donation.status))}</span><span>Pickup ${dateText(donation.pickup_at)}</span></div>
+      <div class="donation-actions"><button class="button button-outline button-small" data-track="${donation.id}">${t("dynamic.track")}</button>${signedInUser?.role === "ngo" && ["pending", "available"].includes(donation.status) ? `<button class="button button-primary button-small" data-accept-donation="${donation.id}">${t("dynamic.accept_donation")}</button>` : ""}</div></article>`;
   }
 
   async function loadDonations() {
@@ -288,6 +340,22 @@
     container.innerHTML = rows.length ? rows.map(item => donationCard(item)).join("")
       : `<div class="empty-state">No donations match those filters yet.</div>`;
     bindTrackButtons(container);
+    $$("[data-accept-donation]", container).forEach(button => button.addEventListener("click", async () => {
+      const pickupDuration = await pickupDurationDialog();
+      if (!pickupDuration) return;
+      try {
+        await api(`/api/donations/${button.dataset.acceptDonation}/accept`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pickup_duration_minutes: pickupDuration }),
+        });
+        toast(t("message.donation_accepted"));
+        await Promise.all([
+          loadDonations(), loadMatches(), loadConnections(), loadDashboardStats(),
+          loadAnalytics(), refreshNotificationBadge()
+        ]);
+      } catch (error) { toast(error.message, true); }
+    }));
   }
 
   async function loadDonorList() {
@@ -297,7 +365,7 @@
       const status = $("#donor-status-filter")?.value || "";
       const data = await api(`/api/donations${status ? `?status=${encodeURIComponent(status)}` : ""}`);
       container.innerHTML = data.donations.length ? data.donations.map(item =>
-        `<article class="record-item">${item.image_name ? `<img class="donation-image" src="/static/uploads/${encodeURIComponent(item.image_name)}" alt="${t("dynamic.donation_label")} ${item.id}" loading="lazy" data-fallback="/static/images/prepared-meals.jpg">` : ""}<div class="record-top"><div><h3 data-no-translate>${esc(item.food_name)}</h3><p>${esc(item.quantity)} ${esc(item.unit)} · <span data-no-translate>${esc(item.pickup_address)}</span></p></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div><div class="donation-meta"><span>${t("dynamic.best_before")} ${dateText(item.expires_at)}</span><span>${t("dynamic.donation_id")}${item.id}</span></div><div class="donation-actions"><button class="button button-outline button-small" data-track="${item.id}">${t("dynamic.track_journey")}</button>${item.status === "available" ? `<button class="button button-outline button-small" data-cancel-donation="${item.id}">${t("dynamic.cancel_donation")}</button>` : ""}</div></article>`
+        `<article class="record-item">${item.image_name ? `<img class="donation-image" src="/static/uploads/${encodeURIComponent(item.image_name)}" alt="${t("dynamic.donation_label")} ${item.id}" loading="lazy" data-fallback="/static/images/prepared-meals.jpg">` : ""}<div class="record-top"><div><h3 data-no-translate>${esc(item.food_name)}</h3><p>${esc(item.quantity)} ${esc(item.unit)} · <span data-no-translate>${esc(item.pickup_address)}</span></p></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div><p class="donation-description">${esc(item.description)}</p><div class="donation-meta"><span>${t("dynamic.best_before")} ${dateText(item.expires_at)}</span><span>Pickup ${dateText(item.pickup_at)}</span><span>${t("dynamic.donation_id")}${item.id}</span></div><div class="donation-actions"><button class="button button-outline button-small" data-track="${item.id}">${t("dynamic.track_journey")}</button>${["pending", "available"].includes(item.status) ? `<button class="button button-outline button-small" data-cancel-donation="${item.id}">${t("dynamic.cancel_donation")}</button>` : ""}</div></article>`
       ).join("") : `<div class="empty-state">${t("empty.no_donations")}</div>`;
       bindTrackButtons(container);
       $$("[data-cancel-donation]", container).forEach(button => button.addEventListener("click", async () => {
@@ -305,7 +373,7 @@
         try {
           await api(`/api/donations/${button.dataset.cancelDonation}`, { method: "DELETE" });
           toast(t("message.donation_cancelled"));
-          await Promise.all([loadDonorList(), loadMatches(), loadAnalytics()]);
+          await Promise.all([loadDonorList(), loadMatches(), loadDashboardStats(), loadAnalytics()]);
         } catch (error) { toast(error.message, true); }
       }));
     } catch (error) {
@@ -350,8 +418,12 @@
       container.innerHTML = data.matches.length ? data.matches.map(item => {
         const reasons = String(item.reasons || "").split(" | ").filter(Boolean).map(reason => translateText(reason));
         const contact = signedInUser.role === "ngo"
-          ? `<p>${t("dynamic.donor_label")} <span data-no-translate>${esc(item.donor_email)}${item.donor_phone ? ` · ${esc(item.donor_phone)}` : ""}</span></p>`
-          : `<p>${t("dynamic.recommended_for")} <span data-no-translate>${esc(item.ngo_name)}${item.ngo_email ? ` · ${esc(item.ngo_email)}` : ""}</span></p>`;
+          ? item.donor_phone || item.donor_email
+            ? `<p>${t("dynamic.donor_label")} <span data-no-translate>${esc(item.donor_email || "")}${item.donor_phone ? ` · ${esc(item.donor_phone)}` : ""}</span></p>`
+            : `<p>${t("message.contact_after_acceptance")}</p>`
+          : item.ngo_phone || item.ngo_email
+            ? `<p>${t("dynamic.recommended_for")} <span data-no-translate>${esc(item.ngo_name)} · ${esc(item.ngo_email || item.ngo_phone)}</span></p>`
+            : `<p>${t("message.contact_after_acceptance")}</p>`;
         const summary = signedInUser.role === "donor"
           ? `${t("dynamic.recommended_for")} <span data-no-translate>${esc(item.ngo_name)}</span>`
           : `${t("dynamic.from")} <span data-no-translate>${esc(item.donor_name)} · ${esc(item.pickup_address)}</span>`;
@@ -360,61 +432,117 @@
       bindTrackButtons(container);
       $$("[data-match-action]", container).forEach(button => button.addEventListener("click", async () => {
         const accepted = button.dataset.matchAction === "accept";
-        const confirmed = await confirmDialog(accepted ? t("message.accept_donation") : t("message.decline_recommendation"),
-          accepted ? t("message.accept_creates_task") : t("message.marked_declined"));
-        if (!confirmed) return;
+        const pickupDuration = accepted
+          ? await pickupDurationDialog()
+          : await confirmDialog(t("message.decline_recommendation"), t("message.marked_declined"));
+        if (!pickupDuration) return;
         try {
-          await api(`/api/matches/${button.dataset.matchId}/${button.dataset.matchAction}`, { method: "POST" });
+          await api(`/api/matches/${button.dataset.matchId}/${button.dataset.matchAction}`, {
+            method: "POST",
+            ...(accepted ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pickup_duration_minutes: pickupDuration }),
+            } : {}),
+          });
           toast(accepted ? t("message.donation_accepted") : t("message.recommendation_declined"));
-          await Promise.all([loadMatches(), loadAnalytics()]);
+          await Promise.all([
+            loadMatches(), loadAnalytics(), loadConnections(), loadDashboardStats(),
+            refreshNotificationBadge()
+          ]);
           if (page === "ngo") await loadDonations();
         } catch (error) { toast(error.message, true); }
       }));
     } catch (error) { container.innerHTML = `<div class="empty-state">${esc(translateText(error.message))}</div>`; }
   }
 
-  async function loadVolunteerTasks() {
-    const container = $("#volunteer-list");
+  async function loadConnections() {
+    const container = signedInUser?.role === "donor"
+      ? $("#donor-connections-list")
+      : signedInUser?.role === "ngo" ? $("#ngo-connections-list") : null;
     if (!container) return;
-    if (!signedInUser || signedInUser.role !== "volunteer") {
-      container.innerHTML = `<div class="empty-state"><strong>Volunteer account required.</strong><p>Sign in as a volunteer to claim and update delivery tasks.</p><a class="button button-primary button-small" href="/login">Sign in</a></div>`;
-      return;
-    }
     try {
-      const { deliveries } = await api("/api/deliveries");
-      container.innerHTML = deliveries.length ? deliveries.map(item => {
-        const canClaim = item.status === "awaiting_volunteer" && !item.volunteer_id;
-        const next = { assigned: "picked_up", picked_up: "delivered", delivered: "completed" }[item.status];
-        const progress = { awaiting_volunteer: 0, assigned: 15, picked_up: 50, delivered: 80, completed: 100 }[item.status] || 0;
-        return `<article class="task-card"><div><div class="task-top"><div><h3 data-no-translate>${esc(item.food_name)}</h3><p>${esc(item.quantity)} ${esc(item.unit)} · ${t("dynamic.pickup_from")} <span data-no-translate>${esc(item.pickup_address)}</span></p></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div><div class="task-details"><span>♧ ${t("dynamic.donor_label")} <span data-no-translate>${esc(item.donor_name)}</span></span><span>◎ ${t("dynamic.ngo_label")} <span data-no-translate>${esc(item.ngo_name)}</span></span><span>◷ ${t("dynamic.expires_label")} ${dateText(item.expires_at)}</span></div><div class="task-progress"><div class="progress-track"><i style="width:${progress}%"></i></div><small>${progress}% ${t("dynamic.journey")}</small></div></div><div class="score-badge">${item.status === "completed" ? "✓" : "↗"}<small>${t("dynamic.delivery")}</small></div><div class="task-buttons">${canClaim ? `<button class="button button-primary button-small" data-claim="${item.id}">${t("dynamic.accept_task")}</button>` : ""}${next && item.volunteer_id === signedInUser.id ? `<button class="button button-outline button-small" data-next-status="${next}" data-delivery="${item.id}">${titleCase(next)} ${t("dynamic.update")} →</button>` : ""}<button class="button button-outline button-small" data-track="${item.donation_id}">${t("dynamic.track")}</button></div></article>`;
-      }).join("") : `<div class="empty-state">${t("empty.no_tasks")}</div>`;
+      const { connections } = await api("/api/connections");
+      container.innerHTML = connections.length ? connections.map(item => {
+        const partner = signedInUser.role === "donor"
+          ? `<strong data-no-translate>${esc(item.ngo_name)}</strong><small data-no-translate>${esc(item.ngo_phone)}${item.ngo_email ? ` · ${esc(item.ngo_email)}` : ""}</small><small data-no-translate>${esc(item.ngo_address)}</small>`
+          : `<strong data-no-translate>${esc(item.donor_name)}</strong><small data-no-translate>${esc(item.donor_phone)}${item.donor_email ? ` · ${esc(item.donor_email)}` : ""}</small>`;
+        const collectButton = signedInUser.role === "ngo" && item.status === "reserved"
+          ? `<button class="button button-primary button-small" data-collect-connection="${item.id}">Confirm Food Collected</button>`
+          : signedInUser.role === "ngo" && item.status === "connected"
+            ? `<button class="button button-primary button-small" data-complete-connection="${item.id}">Confirm Food Collected</button>`
+          : "";
+        const duration = item.pickup_duration_minutes
+          ? `<span>Pickup window: ${durationLabel(item.pickup_duration_minutes)}</span>` : "";
+        const deadline = item.pickup_deadline
+          ? `<span>Pickup deadline: ${dateText(item.pickup_deadline)}</span>` : "";
+        const countdown = item.status === "reserved" && item.pickup_deadline
+          ? `<strong class="reservation-countdown" data-countdown-deadline="${esc(item.pickup_deadline)}">Time remaining: —</strong>`
+          : "";
+        const expiredMessage = item.status === "expired"
+          ? `<p class="reservation-expired">Pickup deadline expired. This donation is available to other NGOs again.</p>` : "";
+        const collection = item.collected_at || item.completed_at
+          ? `<span>Collected ${dateText(item.collected_at || item.completed_at)}</span>` : "";
+        return `<article class="record-item connection-card">${item.image_name ? `<img class="donation-image" src="/static/uploads/${encodeURIComponent(item.image_name)}" alt="Donation: ${esc(item.food_name)}" loading="lazy" data-fallback="/static/images/prepared-meals.jpg">` : ""}<div class="record-top"><div><div class="food-category">${esc(titleCase(item.category))}</div><h3 data-no-translate>${esc(item.food_name)}</h3><p>${esc(item.quantity)} ${esc(item.unit)} · <span data-no-translate>${esc(item.pickup_address)}</span></p></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div><p class="donation-description">${esc(item.description)}</p><div class="connection-contact">${partner}</div><div class="donation-meta"><span>Accepted ${dateText(item.accepted_at)}</span><span>Donor pickup ${dateText(item.available_pickup_at)}</span>${duration}${deadline}${collection}</div>${countdown}${expiredMessage}<div class="donation-actions"><button class="button button-outline button-small" data-track="${item.donation_id}">${t("dynamic.track")}</button>${collectButton}</div></article>`;
+      }).join("") : `<div class="empty-state">${t("empty.no_connections")}</div>`;
+      tickReservationCountdowns();
       bindTrackButtons(container);
-      $$("[data-claim]", container).forEach(button => button.addEventListener("click", async () => {
-        try { await api(`/api/deliveries/${button.dataset.claim}/accept`, { method: "POST" }); toast(t("message.task_accepted")); await loadVolunteerTasks(); }
-        catch (error) { toast(error.message, true); }
-      }));
-      $$("[data-next-status]", container).forEach(button => button.addEventListener("click", async () => {
-        const status = button.dataset.nextStatus;
+      $$("[data-complete-connection]", container).forEach(button => button.addEventListener("click", async () => {
+        if (!await confirmDialog(t("message.complete_handover"), t("message.complete_handover_confirm"))) return;
         try {
-          await api(`/api/deliveries/${button.dataset.delivery}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-          toast(`${t("message.delivery_marked")} ${titleCase(status)}.`);
-          await Promise.all([loadVolunteerTasks(), loadAnalytics()]);
+          await api(`/api/connections/${button.dataset.completeConnection}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "completed" }),
+          });
+          toast(t("message.handover_completed"));
+          await Promise.all([
+            loadConnections(), loadDashboardStats(), loadAnalytics(), refreshNotificationBadge()
+          ]);
         } catch (error) { toast(error.message, true); }
       }));
-    } catch (error) { container.innerHTML = `<div class="empty-state">${esc(translateText(error.message))}</div>`; }
-  }
-
-  async function loadNgoDeliveries() {
-    const container = $("#ngo-deliveries-list");
-    if (!container) return;
-    try {
-      const { deliveries } = await api("/api/deliveries");
-      container.innerHTML = deliveries.length ? deliveries.map(item =>
-        `<article class="record-item"><div class="record-top"><div><h3 data-no-translate>${esc(item.food_name)}</h3><p>${esc(item.quantity)} ${esc(item.unit)} · ${t("dynamic.donation_id")}${item.donation_id}</p></div><span class="status-pill status-${esc(item.status)}">${esc(titleCase(item.status))}</span></div><div class="donation-meta"><span>${t("dynamic.volunteer_label")} <span data-no-translate>${esc(item.volunteer_name || t("dynamic.awaiting_assignment"))}</span></span><span>${t("dynamic.pickup_label")} <span data-no-translate>${esc(item.pickup_address)}</span></span></div><div class="donation-actions"><button class="button button-outline button-small" data-track="${item.donation_id}">${t("dynamic.track_distribution")}</button></div></article>`
-      ).join("") : `<div class="empty-state">${t("empty.no_ngo_deliveries")}</div>`;
-      bindTrackButtons(container);
+      $$("[data-collect-connection]", container).forEach(button => button.addEventListener("click", async () => {
+        if (!await confirmDialog("Confirm food collection?", "This confirms that you arrived before the pickup deadline and collected this donation.")) return;
+        try {
+          await api(`/api/connections/${button.dataset.collectConnection}/collect`, { method: "POST" });
+          toast("Food collection confirmed.");
+          await Promise.all([
+            loadConnections(), loadDonorList(), loadDashboardStats(), loadAnalytics(), refreshNotificationBadge()
+          ]);
+        } catch (error) { toast(error.message, true); }
+      }));
     } catch (error) {
       container.innerHTML = `<div class="empty-state">${esc(translateText(error.message))}</div>`;
+    }
+  }
+
+  function durationLabel(minutes) {
+    if (minutes === 60) return "1 hour";
+    if (minutes === 120) return "2 hours";
+    return `${minutes} minutes`;
+  }
+
+  function tickReservationCountdowns() {
+    let deadlinePassed = false;
+    $$("[data-countdown-deadline]").forEach(node => {
+      const deadline = Date.parse(node.dataset.countdownDeadline);
+      if (!Number.isFinite(deadline)) return;
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (remaining === 0) {
+        node.textContent = "Deadline passed; releasing food…";
+        deadlinePassed = true;
+        return;
+      }
+      const hours = Math.floor(remaining / 3600);
+      const minutes = Math.floor((remaining % 3600) / 60);
+      const seconds = remaining % 60;
+      const clock = hours
+        ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+        : `${minutes}:${String(seconds).padStart(2, "0")}`;
+      node.textContent = `Time remaining: ${clock}`;
+    });
+    if (deadlinePassed && Date.now() - lastExpiredReservationRefresh >= 4000) {
+      lastExpiredReservationRefresh = Date.now();
+      Promise.all([loadConnections(), loadDonorList(), loadDonations(), loadDashboardStats()]);
     }
   }
 
@@ -433,6 +561,25 @@
     });
   }
 
+  function pickupDurationDialog() {
+    return new Promise(resolve => {
+      $("#modal-root").innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pickup-duration-title"><h2 id="pickup-duration-title">Accept food donation</h2><p>Within how much time can you come and collect this food?</p><label for="pickup-duration-select">Select your pickup time<select id="pickup-duration-select"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label><div class="modal-actions"><button class="button button-outline" data-answer="no">Go back</button><button class="button button-primary" data-answer="yes">Confirm reservation</button></div></div></div>`;
+      $("#modal-root").querySelectorAll("[data-answer]").forEach(button => button.addEventListener("click", () => {
+        const duration = button.dataset.answer === "yes"
+          ? Number($("#pickup-duration-select").value)
+          : null;
+        $("#modal-root").innerHTML = "";
+        resolve(duration);
+      }));
+      $("#modal-root").querySelector(".modal-backdrop").addEventListener("click", event => {
+        if (event.target.classList.contains("modal-backdrop")) {
+          $("#modal-root").innerHTML = "";
+          resolve(null);
+        }
+      });
+    });
+  }
+
   async function showTracking(id) {
     location.href = `/tracking?id=${encodeURIComponent(id)}`;
   }
@@ -443,11 +590,16 @@
     if (!container) return;
     try {
       const { tracking: item } = await api(`/api/tracking/${encodeURIComponent(id)}`);
-      const steps = ["available", "accepted", "picked_up", "delivered", "completed"];
-      const stateName = item.delivery_status === "awaiting_volunteer" ? "accepted" : (item.delivery_status || item.status);
-      const stateIndex = item.status === "in_transit" ? 2 : Math.max(steps.indexOf(stateName), 0);
-      const labels = ["tracking.listed", "tracking.accepted", "tracking.picked_up", "tracking.delivered", "tracking.complete"];
-      container.innerHTML = `<article class="panel tracking-card"><div class="food-category">${t("dynamic.donation_id")}${item.id} · ${esc(titleCase(item.status))}</div><h2 data-no-translate>${esc(item.food_name)}</h2><p class="muted">${esc(item.quantity)} ${esc(item.unit)} · ${t("dynamic.pickup_label")} <span data-no-translate>${esc(item.pickup_address)}</span></p><div class="timeline">${labels.map((key, index) => `<div class="timeline-step ${index <= stateIndex ? "done" : ""}"><i></i><b>${t(key)}</b></div>`).join("")}</div><div class="tracking-people"><span>${t("dynamic.donor_label")} <strong data-no-translate>${esc(item.donor_name)}</strong></span><span>${t("dynamic.ngo_label")} <strong data-no-translate>${esc(item.ngo_name || t("dynamic.awaiting_acceptance"))}</strong></span><span>${t("dynamic.volunteer_label")} <strong data-no-translate>${esc(item.volunteer_name || t("dynamic.awaiting_assignment"))}</strong></span><span>${t("dynamic.pickup_label")} <strong>${esc(dateText(item.pickup_at))}</strong></span><span>${t("dynamic.delivery_label")} <strong>${esc(dateText(item.delivered_at))}</strong></span></div></article>`;
+      const stateIndex = ["completed", "collected"].includes(item.status) ? 3
+        : ["connected", "reserved"].includes(item.connection_status) ? 2
+          : item.status === "accepted" ? 1 : 0;
+      const labels = ["tracking.pending", "tracking.accepted", "tracking.connected", "tracking.complete"];
+      const partnerContact = signedInUser?.role === "donor"
+        ? `<span>NGO <strong data-no-translate>${esc(item.ngo_name || t("dynamic.awaiting_acceptance"))}</strong>${item.ngo_phone ? `<small data-no-translate>${esc(item.ngo_phone)}</small>` : ""}${item.ngo_address ? `<small data-no-translate>${esc(item.ngo_address)}</small>` : ""}</span>`
+        : `<span>Donor <strong data-no-translate>${esc(item.donor_name)}</strong>${item.donor_phone ? `<small data-no-translate>${esc(item.donor_phone)}</small>` : ""}</span>`;
+      const pickupInfo = item.pickup_deadline
+        ? `<span>Pickup deadline <strong>${esc(dateText(item.pickup_deadline))}</strong></span>${item.pickup_duration_minutes ? `<span>Pickup window <strong>${durationLabel(item.pickup_duration_minutes)}</strong></span>` : ""}` : "";
+      container.innerHTML = `<article class="panel tracking-card"><div class="food-category">${t("dynamic.donation_id")}${item.id} · ${esc(titleCase(item.status))}</div><h2 data-no-translate>${esc(item.food_name)}</h2><p class="muted">${esc(item.quantity)} ${esc(item.unit)} · ${t("dynamic.pickup_label")} <span data-no-translate>${esc(item.pickup_address)}</span></p><p>${esc(item.description || "")}</p><div class="timeline">${labels.map((key, index) => `<div class="timeline-step ${index <= stateIndex ? "done" : ""}"><i></i><b>${t(key)}</b></div>`).join("")}</div><div class="tracking-people"><span>Donor <strong data-no-translate>${esc(item.donor_name)}</strong></span>${partnerContact}<span>Accepted <strong>${esc(dateText(item.accepted_at))}</strong></span><span>Pickup <strong>${esc(dateText(item.pickup_at))}</strong></span>${pickupInfo}<span>Collected <strong>${esc(dateText(item.collected_at || item.completed_at))}</strong></span></div></article>`;
     } catch (error) { container.innerHTML = `<div class="empty-state">${esc(translateText(error.message))}</div>`; }
   }
 
@@ -480,7 +632,10 @@
           ? `${t("message.donation_published")} ${t("message.best_current_match")} ${top.name} (${top.score}%).`
           : `${t("dynamic.donation_id")}${result.donation_id} ${t("message.donation_published")} ${t("message.no_ngo_registered")}`);
         event.currentTarget.reset();
-        await Promise.all([loadDonorList(), loadFoodRequests(), loadAnalytics()]);
+        await Promise.all([
+          loadDonorList(), loadConnections(), loadDashboardStats(), loadFoodRequests(),
+          loadAnalytics(), refreshNotificationBadge()
+        ]);
       } catch (error) { toast(error.message, true); }
     });
     $("#ngo-request-form")?.addEventListener("submit", async event => {
@@ -497,7 +652,7 @@
     $("#nearby-radius")?.addEventListener("change", loadDonations);
     $("#refresh-donations")?.addEventListener("click", loadDonations);
     $("#refresh-matches")?.addEventListener("click", loadMatches);
-    $("#refresh-deliveries")?.addEventListener("click", loadVolunteerTasks);
+    $("#refresh-connections")?.addEventListener("click", loadConnections);
     $("#tracking-form")?.addEventListener("submit", event => { event.preventDefault(); loadTracking(formObject(event.currentTarget).donation_id); });
     $("#contact-form")?.addEventListener("submit", async event => {
       event.preventDefault();
@@ -526,17 +681,18 @@
     await loadUser();
     bindForms();
     loadAnalytics();
+    loadDashboardStats();
     if (page === "home") loadFeatured();
     if (page === "ngo") loadDonations();
-    if (page === "ngo") { loadFoodRequests(); loadNgoDeliveries(); }
+    if (page === "ngo") { loadFoodRequests(); loadConnections(); }
     if (page === "donor") {
       const status = new URLSearchParams(location.search).get("status");
       if (status) $("#donor-status-filter").value = status;
       loadDonorList();
+      loadConnections();
       loadFoodRequests();
     }
     if (page === "matching") loadMatches();
-    if (page === "volunteer") loadVolunteerTasks();
     if (page === "admin") loadAdminDashboard();
     const requestedId = new URLSearchParams(location.search).get("id");
     if (page === "tracking" && requestedId) {
@@ -546,21 +702,22 @@
     setInterval(() => {
       if (document.hidden) return;
       if (page === "home" || page === "analytics") loadAnalytics();
+      loadDashboardStats();
+      refreshNotificationBadge();
       if (page === "admin") loadAdminDashboard();
-      if (page === "donor") { loadDonorList(); loadFoodRequests(); }
-      if (page === "ngo") { loadDonations(); loadFoodRequests(); loadNgoDeliveries(); }
-      if (page === "volunteer") loadVolunteerTasks();
+      if (page === "donor") { loadDonorList(); loadConnections(); loadFoodRequests(); }
+      if (page === "ngo") { loadDonations(); loadFoodRequests(); loadConnections(); }
       if (page === "matching") loadMatches();
     }, 15000);
+    setInterval(tickReservationCountdowns, 1000);
   }
   window.addEventListener("foodbridge:languagechange", () => {
     updateDocumentTitle();
     loadAnalytics();
     if (page === "home") loadFeatured();
-    if (page === "ngo") { loadDonations(); loadFoodRequests(); loadNgoDeliveries(); }
-    if (page === "donor") { loadDonorList(); loadFoodRequests(); }
+    if (page === "ngo") { loadDonations(); loadFoodRequests(); loadConnections(); }
+    if (page === "donor") { loadDonorList(); loadConnections(); loadFoodRequests(); }
     if (page === "matching") loadMatches();
-    if (page === "volunteer") loadVolunteerTasks();
     if (page === "admin") loadAdminDashboard();
     if (page === "tracking") {
       const requestedId = new URLSearchParams(location.search).get("id");

@@ -41,15 +41,11 @@ def score_match(donation, ngo, now=None):
         hours_left = 0
     freshness_score = max(0.0, min(1.0, hours_left / 48))
 
-    available = dict(ngo).get("delivery_available")
-    delivery_score = 0.5 if available is None else float(bool(available))
-
     score = 100 * (
-        0.30 * category_score
+        0.35 * category_score
         + 0.25 * quantity_score
         + 0.20 * distance_score
-        + 0.15 * freshness_score
-        + 0.10 * delivery_score
+        + 0.20 * freshness_score
     )
     reasons = [
         "Category is compatible" if category_ok else "Category is not on the NGO's preference list",
@@ -60,9 +56,6 @@ def score_match(donation, ngo, now=None):
         "Food has a useful remaining freshness window"
         if freshness_score >= 0.5
         else "Short or expired freshness window; verify before accepting",
-        "A volunteer is currently available for delivery"
-        if delivery_score == 1
-        else "No volunteer is currently available; delivery availability may change",
     ]
     return round(score, 1), None if distance is None else round(distance, 1), reasons
 

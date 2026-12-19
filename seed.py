@@ -13,7 +13,6 @@ def seed_demo():
     accounts = [
         ("Asha Patel", "donor@example.com", "donor"),
         ("Hope Community Kitchen", "ngo@example.com", "ngo"),
-        ("Ravi Kumar", "volunteer@example.com", "volunteer"),
     ]
     now = datetime.now(timezone.utc)
     user_ids = {}
@@ -41,6 +40,7 @@ def seed_demo():
     database.ngos.insert_one({
         "user_id": user_ids["ngo"],
         "organization_name": "Hope Community Kitchen",
+        "description": "A neighborhood kitchen providing fresh meals to local families.",
         "food_categories": "all",
         "required_quantity": 20,
         "capacity": 100,
@@ -49,8 +49,6 @@ def seed_demo():
         "longitude": 73.8475,
         "location": {"type": "Point", "coordinates": [73.8475, 18.5308]},
     })
-    database.volunteers.insert_one({"user_id": user_ids["volunteer"], "available": True})
-
     donation_id = next_id(database, "donations")
     donation = {
         "_id": donation_id,
@@ -61,6 +59,7 @@ def seed_demo():
         "quantity": 30,
         "unit": "meals",
         "prepared_at": now,
+        "pickup_at": now,
         "expires_at": now + timedelta(hours=12),
         "pickup_address": "Central Kitchen, Pune",
         "latitude": 18.5204,
@@ -68,7 +67,8 @@ def seed_demo():
         "location": point,
         "image_name": "",
         "notes": "Demo donation — confirm handling details at pickup.",
-        "status": "available",
+        "description": "Freshly prepared vegetable meal boxes for local families.",
+        "status": "pending",
         "created_at": now,
     }
     database.donations.insert_one(donation)
@@ -78,7 +78,6 @@ def seed_demo():
         "capacity": 100,
         "latitude": 18.5308,
         "longitude": 73.8475,
-        "delivery_available": True,
     }
     score, _, reasons = score_match(donation, ngo)
     database.matches.insert_one({
